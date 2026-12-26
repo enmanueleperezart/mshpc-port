@@ -1,0 +1,9 @@
+Pon aquí tus archivos antes de compilar:
+
+  mshj.zip              (Marvel Super Heroes, Japan 951117)
+  msh.zip               (Marvel Super Heroes, Europe 951024: el resto de las piezas)
+  mshj.key              (la clave de la versión japonesa; la de msh no sirve)
+  msh-ex-rc3-kit.zip    (el kit de Marvel Super Heroes EX, sin descomprimir: https://arcadepatches.com/msh-ex/)
+
+Al compilar aparece aquí mshex.zip, el juego con EX ya puesto: es el que pide la app la primera vez.
+Git los ignora: nunca se suben.
