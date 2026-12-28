@@ -65,3 +65,26 @@ La versión es `2.7.0-mshpc.1` para que el juego en línea de cps2recomp nunca l
 
 - **Hulk** — las luces de su segundo traje, el gris, son las del mismo traje en Marvel vs. Capcom 2: un poco más de contraste.
   Cambian seis colores (`games/msh/src/colours.cpp`).
+- **Color Edit, sin SIZE** — el personaje se ve siempre a su tamaño (`fight/colour_editor.cpp`, `port/menu.cpp`).
+- **Color Edit** — sin la fila MOTION: el personaje se queda en su pose de espera. Las listas de animaciones del juego
+  tienen muchas entradas rotas (`fight/colour_editor.cpp`, `port/menu.cpp`).
+- **Color Edit, a la izquierda** — el panel pasa a la izquierda y el personaje se queda a la derecha, mirando hacia el panel
+  (`fight/colour_editor.cpp`, `model/model.cpp`).
+- **Color Edit, colores alternos** — al cambiar BUTTON o un color, el personaje lo muestra al momento: este juego solo refresca
+  los colores cuando lo pide, y el editor no lo pedía (`games/msh/src/colours.cpp`).
+- **Color Edit en Street** — en el cristal solo se refleja el personaje que se edita, y en su sitio
+  (`games/msh/src/console.cpp`).
+- **Transparencias** — las mallas de puntos se cierran enteras: el borde de los destellos y golpes, el polvo, las barras y las
+  cajas de texto (`video/see_through.h`).
+- **Escenario GEMS** — la montaña verde del holograma ya no parpadea: es transparente de verdad, con TRANSPARENCY en ON
+  (`games/msh/src/see_through.cpp`).
+- **Selector de personaje** — los dos haces de luz ya no parpadean: son transparentes de verdad, con TRANSPARENCY en ON.
+  Además recuperan sus colores del arcade (blanco azulado y blanco amarillento), que el parche EX había cambiado.
+- **FIGHT y cursores del selector** — sin puntos sueltos en la estela de las letras ni en los marcos de los cursores.
+- **Magneto** — sus rayos, puntos y estelas se dejan como en el arcade: TRANSPARENCY ya no los toca.
+- **Ladrillos MARVEL COMICS** — al deshacerse sobre el retrato del ganador se desvanecen enteros, sin filas de puntos
+  (`video/see_through.h`, `Bricks`).
+- **Letras de los menús** — el degradado de las letras grandes va como en el juego, oscuro arriba y claro abajo
+  (`games/msh/src/console.cpp`).
+- **Cursor del jugador 1** — su marco parpadeaba en marrón porque el parche EX usa para otra cosa uno de sus cuatro juegos de
+  azules; en la selección de personajes vuelven a ser los del juego (`games/msh/src/see_through.cpp`).

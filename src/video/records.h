@@ -103,6 +103,8 @@ class MeshTiles; // (see_through.h)
         bool (*seeThrough)(uint32_t tile, uint16_t attributes) = nullptr;
         const MeshTiles *meshes = nullptr;
         bool (*mixDithers)(int which, uint32_t tile, uint16_t attributes) = nullptr;
+        // (Video::objectColours)
+        unsigned (*objectColours)(uint32_t tile, uint16_t attributes) = nullptr;
         // (the screens too, or only objects, to be laid over another picture: those stay solid)
         bool SeesThrough() const {
             return (seeThrough || meshes) && (layerMask & 0xE) && !markFront;

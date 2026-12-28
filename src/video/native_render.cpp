@@ -124,7 +124,7 @@ void Raster::Objects(const ObjectList &list, const PictureOptions &options) {
                     const int cx = flipX ? across - 1 - tx : tx, cy = flipY ? down - 1 - ty : ty;
                     t.tile = BlockTile(code, cx, cy, flipX || flipY, m_plus);
                 }
-                t.colour = static_cast<uint16_t>((attr & 0x1F) * 16);
+                t.colour = static_cast<uint16_t>((options.objectColours ? options.objectColours(code, attr) : attr & 0x1Fu) * 16);
                 t.flipX = flipX;
                 t.flipY = flipY;
                 t.relative = attr & 0x80;

@@ -64,6 +64,7 @@ namespace {
     // shows from
     uint32_t ShowSet(Machine &, int, int set, int &lines) {
         SetRam8(Player(0) + kColourChoice, static_cast<uint8_t>(set));
+        SetRam8(kPaletteTakes, 1); // (the colours put there are seen at once)
         lines = kPalettesInSet;
         return kPaletteBuffer + kPlayer1Set * 0x20u;
     }

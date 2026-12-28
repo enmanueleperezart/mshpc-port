@@ -101,6 +101,9 @@ public:
     // For a game's own sources, with the meshes smoothed: the tiles this says so of (a scroll screen's, 0-2, or an object's,
     // 3) have their two solid colours in every other pixel mixed into the one between them
     bool (*mixDithers)(int which, uint32_t tile, uint16_t attributes) = nullptr;
+    // For a game's own sources: the colour set an object is drawn in, its own (the attributes' low five bits) or another; from
+    // 0x80 on they are the pages of the stars, which a CPS-2 has none of
+    unsigned (*objectColours)(uint32_t tile, uint16_t attributes) = nullptr;
     // For a game's own sources that put pictures together: the picture's pixels that an object is drawn at
     // have their top byte set (0x80 and the object's colour set, 0-31), the others clear, so that a picture
     // of the objects alone can be laid over another picture, and one object's pixels told from another's.
@@ -182,6 +185,7 @@ public:
         o.signedCps1X = wide.signedCps1X;
         o.hideObject = hideObject;
         o.seeThrough = seeThrough;
+        o.objectColours = objectColours;
         o.mixDithers = m_smoothMeshes ? mixDithers : nullptr;
         o.meshes = m_smoothMeshes ? m_meshes.get() : nullptr;
         o.objectsTaken = objectsTaken;

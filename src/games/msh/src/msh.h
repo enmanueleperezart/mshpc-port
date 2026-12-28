@@ -235,6 +235,11 @@ constexpr uint32_t kExColourSetSize = 0x60;
 constexpr int kColourSetsEach = 2, kPalettesInSet = 3, kColoursInPalette = 16;
 constexpr uint32_t kColourSetSize = 0x80;
 constexpr uint32_t kPaletteBuffer = 0x914000;
+// A byte: for how many frames more the board is to take the colours from the buffer (000670). The game asks for it only when
+// it has changed some, where the games after this one have them taken every frame
+constexpr uint32_t kPaletteTakes = 0xFF4BD7;
+// The fighters' shadows on the glass of the city street: each fighter's own objects again, higher, in a set all black
+constexpr unsigned kGlassSet = 0x15;
 constexpr unsigned kPlayer1Set = 0x0C, kPlayer2Set = 0x10, kShadowSet = 0x08;
 
 // Objects by what they are (for Video::hideObject; from the object lists of rounds on every stage): colour sets 00-03

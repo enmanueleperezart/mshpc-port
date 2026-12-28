@@ -12,10 +12,13 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <bitset>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -60,12 +63,35 @@ public:
         }
         Pinholes(graphics, used);
         Beside(graphics, used);
+        Spread(graphics);
+        Rims(graphics, k16);
+        Rims(graphics, k32);
         Edges(graphics);
+        Trim(graphics);
+        Close(graphics, k8);
+        Close(graphics, k16);
+        Close(graphics, k32);
+        Strokes(graphics, k16);
+        Strokes(graphics, k32);
+        FightTrail(graphics);
+        Bricks(graphics);
         for (const auto &part : closed) {
             for (uint32_t n = part.first; n <= part.second; n++) {
-                Close(graphics, n);
+                CloseHoles(graphics, n);
+                Cursor(graphics, n);
             }
         }
+        for (const auto &tiles : LeftAlone()) {
+            for (uint32_t n = tiles.first; n <= tiles.second && n < m_index[k16].size(); n++) {
+                m_index[k16][n] = 0;
+            }
+        }
+    }
+    // Objects' tiles, from the first to the last, drawn as the board draws them whatever is found in them: a game's sources
+    // put them here before the meshes are switched on
+    static std::vector<std::pair<uint32_t, uint32_t>> &LeftAlone() {
+        static std::vector<std::pair<uint32_t, uint32_t>> tiles;
+        return tiles;
     }
     // The tile whose first row is at `at` in the graphics (a k8's in the right half of its strip 4 on), or none
     const Tile *At(int kind, uint32_t at, bool object = false) const {
@@ -129,7 +155,7 @@ public:
             return false;
         }
         Pens(data, size, rowBytes, tile);
-        // (the holes: the colour of the nearest pixel drawn)
+        // (the holes: the colour of the nearest pixel drawn, one of the mesh's own before one of what is beside it)
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
                 if (!tile.seen[y][x] || ((opaque[y] >> x) & 1)) {
@@ -138,7 +164,7 @@ public:
                 int best = 1000;
                 for (int sy = y < 4 ? 0 : y - 4; sy < size && sy <= y + 4; sy++) {
                     for (int sx = x < 4 ? 0 : x - 4; sx < size && sx <= x + 4; sx++) {
-                        const int apart = (sx - x) * (sx - x) + (sy - y) * (sy - y);
+                        const int apart = ((sx - x) * (sx - x) + (sy - y) * (sy - y)) * 2 + (tile.seen[sy][sx] ? 0 : 1);
                         if (((opaque[sy] >> sx) & 1) && apart < best) {
                             best = apart;
                             tile.pens[y][x] = tile.pens[sy][sx];
@@ -181,7 +207,55 @@ public:
     }
 
 private:
-    void Close(const uint8_t *graphics, uint32_t n) {
+    // A player's cursor of Marvel Super Heroes: its border is of pen 7 and is whole, and its inside is a mesh of pen 8, to
+    // the border itself
+    void Cursor(const uint8_t *graphics, uint32_t n) {
+        if (n >= m_index[k16].size()) {
+            return;
+        }
+        Tile made;
+        memset(&made, 0, sizeof(made));
+        Pens(graphics + static_cast<size_t>(n) * 128, 16, 8, made);
+        bool inside = false;
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                if (made.pens[y][x] != 7 && made.pens[y][x] != 8 && made.pens[y][x] != kClear) {
+                    return;
+                }
+                inside |= made.pens[y][x] == 8;
+            }
+        }
+        const uint32_t index = m_index[k16][n];
+        if (!inside && !index) {
+            return;
+        }
+        const Tile was = made;
+        const auto is = [&](int x, int y) { return x >= 0 && y >= 0 && x < 16 && y < 16 && was.pens[y][x] == 8; };
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                // (a hole of the mesh has its dots round it, or the border: what is beside a dot but open on another side is outside)
+                int dots = 0, open = 0;
+                for (int k = 1; k < 9; k += 2) {
+                    const int bx = x + k % 3 - 1, by = y + k / 3 - 1;
+                    dots += is(bx, by) ? 1 : 0;
+                    open += bx >= 0 && by >= 0 && bx < 16 && by < 16 && was.pens[by][bx] == kClear ? 1 : 0;
+                }
+                const bool hole = was.pens[y][x] == kClear && (dots >= 2 || (dots && !open));
+                if (is(x, y) || hole) {
+                    made.seen[y][x] = kHalf;
+                    made.pens[y][x] = 8;
+                }
+            }
+        }
+        if (index) {
+            m_tiles[index - 1] = made;
+        } else {
+            m_tiles.push_back(made);
+            m_index[k16][n] = static_cast<uint32_t>(m_tiles.size());
+        }
+    }
+
+    void CloseHoles(const uint8_t *graphics, uint32_t n) {
         const uint32_t index = n < m_index[k16].size() ? m_index[k16][n] : 0;
         if (!index || m_tiles[index - 1].lines) {
             return;
@@ -512,6 +586,686 @@ private:
             }
             if (any) {
                 ask(n);
+            }
+        }
+    }
+
+    // The dots of the thinnest meshes at a cloud's ragged edges, which Beside finds one by one: what is between them is the
+    // cloud's too, as far as the next dot would be
+    void Spread(const uint8_t *graphics) {
+        const int count = static_cast<int>(m_index[k16].size()), all = static_cast<int>(m_tiles.size());
+        std::vector<int> look;
+        for (int n = 0; n < count; n++) {
+            if (const int index = static_cast<int>(m_index[k16][static_cast<size_t>(n)]); index && index <= all && !m_tiles[static_cast<size_t>(index) - 1].lines) {
+                look.push_back(n);
+            }
+        }
+        for (const int n : look) {
+            Tile plain;
+            Pens(graphics + static_cast<size_t>(n) * 128, 16, 8, plain);
+            for (int y = 0; y < 16; y++) {
+                for (int x = 0; x < 16; x++) {
+                    uint8_t much = m_tiles[m_index[k16][static_cast<size_t>(n)] - 1].seen[y][x];
+                    const uint8_t pen = plain.pens[y][x];
+                    if (!much || much > 4 || pen == kClear) {
+                        continue;
+                    }
+                    // (four by four to a dot, or two dots: it may have been taken for a thicker one's)
+                    int round = 0;
+                    for (int k = 0; k < 25; k++) {
+                        const int bx = x + k % 5 - 2 + 16, by = y + k / 5 - 2 + 16, column = n % kAcross + bx / 16 - 1, at = n + bx / 16 - 1 + (by / 16 - 1) * kAcross;
+                        round += column >= 0 && column < kAcross && at >= 0 && at < count && PenAt(graphics + static_cast<size_t>(at) * 128, bx & 15, by & 15) != kClear ? 1 : 0;
+                    }
+                    if (round < 5 && much == 4) {
+                        much = m_tiles[m_index[k16][static_cast<size_t>(n)] - 1].seen[y][x] = 2;
+                    }
+                    const int reach = much == 4 ? 1 : 2;
+                    for (int dy = -reach; dy <= reach; dy++) {
+                        for (int dx = -reach; dx <= reach; dx++) {
+                            const int tx = x + dx + 16, ty = y + dy + 16, column = n % kAcross + tx / 16 - 1, at = n + tx / 16 - 1 + (ty / 16 - 1) * kAcross;
+                            if (std::abs(dx) + std::abs(dy) > (reach == 1 ? 1 : 3) || column < 0 || column >= kAcross || at < 0 || at >= count) {
+                                continue;
+                            }
+                            uint32_t &index = m_index[k16][static_cast<size_t>(at)];
+                            if (!index) {
+                                Tile made;
+                                memset(&made, 0, sizeof(made));
+                                Pens(graphics + static_cast<size_t>(at) * 128, 16, 8, made);
+                                if (Empty(graphics + static_cast<size_t>(at) * 128)) {
+                                    continue; // (which the game need not have put there)
+                                }
+                                m_tiles.push_back(made);
+                                index = static_cast<uint32_t>(m_tiles.size());
+                            }
+                            Tile &tile = m_tiles[index - 1];
+                            if (!tile.lines && !tile.seen[ty & 15][tx & 15] && tile.pens[ty & 15][tx & 15] == kClear) {
+                                tile.seen[ty & 15][tx & 15] = much;
+                                tile.pens[ty & 15][tx & 15] = pen;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    static uint8_t PenAt(const uint8_t *data, int x, int y) { // (of a tile of 16)
+        const uint8_t *part = data + y * 8 + (x >> 3) * 4;
+        const int s = 7 - (x & 7);
+        return static_cast<uint8_t>(((part[0] >> s) & 1) | (((part[1] >> s) & 1) << 1) | (((part[2] >> s) & 1) << 2) | (((part[3] >> s) & 1) << 3));
+    }
+    static bool Empty(const uint8_t *data) {
+        return std::all_of(data, data + 128, [](uint8_t b) { return b == 0xFF; });
+    }
+
+    // The narrow bands of a chessboard round a thing's outline (the flashes of a hit, the dust), too thin for Find: two rows
+    // of it or more, going on for a while whichever way they turn; or one, a row of teeth on something solid. Looked for with
+    // the tiles side by side as they lie in the ROMs, 256 pixels across
+    void Rims(const uint8_t *graphics, int kind) {
+        constexpr int kWide = 256, kLeast = 4; // (the least two by two squares of a band)
+        const int size = 8 << kind, bytes = size * size / 2, across = kWide / size;
+        const int first = kind == k32 ? 0x800000 / bytes : 0;
+        const int count = std::min(static_cast<int>(m_index[kind].size()), kind == k32 ? 0x1000000 / bytes : 1 << 30) / across * across;
+        const int height = (count - first) / across * size;
+        if (height <= 0) {
+            return;
+        }
+        using Line = std::array<uint64_t, 4>; // (the left pixel in the first one's bit 0)
+        std::vector<Line> drawn(static_cast<size_t>(height) + 2, Line{}); // (a clear line above and below)
+        for (int y = 0; y < height; y++) {
+            for (int part = 0; part < kWide / 8; part++) {
+                const size_t n = static_cast<size_t>(first + y / size * across + part * 8 / size);
+                const uint8_t *data = graphics + n * static_cast<size_t>(bytes) + (y % size) * (size / 2) + (part % (size / 8)) * 4;
+                uint8_t solid = static_cast<uint8_t>(~(data[0] & data[1] & data[2] & data[3]));
+                solid = static_cast<uint8_t>((solid >> 4) | (solid << 4));
+                solid = static_cast<uint8_t>(((solid & 0xCC) >> 2) | ((solid & 0x33) << 2));
+                solid = static_cast<uint8_t>(((solid & 0xAA) >> 1) | ((solid & 0x55) << 1));
+                drawn[static_cast<size_t>(y) + 1][static_cast<size_t>(part) / 8] |= static_cast<uint64_t>(solid) << (part % 8 * 8);
+            }
+        }
+        const auto next = [](const Line &l) { // (each pixel's the one at its right)
+            Line to;
+            for (size_t k = 0; k < 4; k++) {
+                to[k] = (l[k] >> 1) | (k < 3 ? l[k + 1] << 63 : 0);
+            }
+            return to;
+        };
+        const auto last = [](const Line &l) { // (... at its left)
+            Line to;
+            for (size_t k = 0; k < 4; k++) {
+                to[k] = (l[k] << 1) | (k ? l[k - 1] >> 63 : 0);
+            }
+            return to;
+        };
+        const auto is = [&](const std::vector<Line> &of, int x, int y) {
+            return x >= 0 && x < kWide && y >= 0 && y < static_cast<int>(of.size()) && ((of[static_cast<size_t>(y)][static_cast<size_t>(x) / 64] >> (x & 63)) & 1);
+        };
+        // (the squares of two by two with one slant drawn alone, and the other's: a square beside one of the other slant is a
+        // chessboard's, where a slanting line's have only their own)
+        std::vector<Line> down(drawn.size(), Line{}), up(drawn.size(), Line{}), band(drawn.size(), Line{}), half(drawn.size(), Line{});
+        for (size_t y = 0; y + 1 < drawn.size(); y++) {
+            const Line a = drawn[y], b = next(a), c = drawn[y + 1], d = next(c);
+            for (size_t k = 0; k < 4; k++) {
+                down[y][k] = a[k] & ~b[k] & ~c[k] & d[k];
+                up[y][k] = ~a[k] & b[k] & c[k] & ~d[k];
+            }
+        }
+        for (size_t y = 0; y + 1 < drawn.size(); y++) {
+            const Line dr = next(down[y]), dl = last(down[y]), ur = next(up[y]), ul = last(up[y]);
+            for (size_t k = 0; k < 4; k++) {
+                const uint64_t beside = (y ? up[y - 1][k] : 0) | up[y + 1][k], other = (y ? down[y - 1][k] : 0) | down[y + 1][k];
+                band[y][k] = (down[y][k] & (ur[k] | ul[k] | beside)) | (up[y][k] & (dr[k] | dl[k] | other));
+            }
+        }
+        std::vector<std::pair<int, int>> part;
+        for (int y = 0; y < static_cast<int>(band.size()); y++) {
+            for (size_t k = 0; k < 4; k++) {
+                while (band[static_cast<size_t>(y)][k]) {
+                    part.assign(1, {static_cast<int>(k) * 64 + std::countr_zero(band[static_cast<size_t>(y)][k]), y});
+                    band[static_cast<size_t>(y)][k] &= band[static_cast<size_t>(y)][k] - 1;
+                    for (size_t at = 0; at < part.size(); at++) {
+                        const auto [px, py] = part[at];
+                        for (int n = 0; n < 9; n++) {
+                            const int x = px + n % 3 - 1, to = py + n / 3 - 1;
+                            if (is(band, x, to)) {
+                                band[static_cast<size_t>(to)][static_cast<size_t>(x) / 64] &= ~(uint64_t{1} << (x & 63));
+                                part.push_back({x, to});
+                            }
+                        }
+                    }
+                    for (size_t at = 0; part.size() >= kLeast && at < part.size(); at++) {
+                        for (int n = 0; n < 4; n++) {
+                            const int x = part[at].first + (n & 1), to = part[at].second + n / 2;
+                            if (x < kWide) {
+                                half[static_cast<size_t>(to)][static_cast<size_t>(x) / 64] |= uint64_t{1} << (x & 63);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // (teeth: four or more, a gap of a pixel between each, along the top or the bottom of something solid, or its sides)
+        const auto mark = [&](int x, int y) {
+            if (x >= 0 && x < kWide && y >= 0 && y < static_cast<int>(half.size())) {
+                half[static_cast<size_t>(y)][static_cast<size_t>(x) / 64] |= uint64_t{1} << (x & 63);
+            }
+        };
+        std::vector<Line> tooth[2] = {std::vector<Line>(drawn.size(), Line{}), std::vector<Line>(drawn.size(), Line{})}; // (on their sides)
+        for (size_t y = 1; y + 1 < drawn.size(); y++) {
+            const Line &o = drawn[y], &above = drawn[y - 1], &below = drawn[y + 1];
+            const Line r = next(o), l = last(o);
+            Line teeth[2];
+            for (size_t k = 0; k < 4; k++) {
+                teeth[0][k] = o[k] & ~r[k] & ~l[k] & ~above[k] & below[k];
+                teeth[1][k] = o[k] & ~r[k] & ~l[k] & above[k] & ~below[k];
+                tooth[0][y][k] = o[k] & ~above[k] & ~below[k] & ~l[k] & r[k];
+                tooth[1][y][k] = o[k] & ~above[k] & ~below[k] & l[k] & ~r[k];
+            }
+            for (const Line &t : teeth) {
+                const Line two = next(next(t)), four = next(next(two)), six = next(next(four));
+                for (size_t k = 0; k < 4; k++) {
+                    for (uint64_t from = t[k] & two[k] & four[k] & six[k]; from; from &= from - 1) {
+                        for (int n = 0; n < 7; n++) {
+                            mark(static_cast<int>(k) * 64 + std::countr_zero(from) + n, static_cast<int>(y));
+                        }
+                    }
+                }
+            }
+        }
+        for (const std::vector<Line> &t : tooth) {
+            for (size_t y = 0; y + 6 < t.size(); y++) {
+                for (size_t k = 0; k < 4; k++) {
+                    for (uint64_t from = t[y][k] & t[y + 2][k] & t[y + 4][k] & t[y + 6][k]; from; from &= from - 1) {
+                        for (int n = 0; n < 7; n++) {
+                            mark(static_cast<int>(k) * 64 + std::countr_zero(from), static_cast<int>(y) + n);
+                        }
+                    }
+                }
+            }
+        }
+        // (put in the tiles, those that were not a mesh's already)
+        for (int y = 0; y < height; y++) {
+            const size_t line = static_cast<size_t>(y) + 1;
+            for (size_t k = 0; k < 4; k++) {
+                for (uint64_t left = half[line][k]; left; left &= left - 1) {
+                    const int x = static_cast<int>(k) * 64 + std::countr_zero(left);
+                    const size_t n = static_cast<size_t>(first + y / size * across + x / size);
+                    if (!m_index[kind][n]) {
+                        Tile made;
+                        memset(&made, 0, sizeof(made));
+                        Pens(graphics + n * static_cast<size_t>(bytes), size, size / 2, made);
+                        m_tiles.push_back(made);
+                        m_index[kind][n] = static_cast<uint32_t>(m_tiles.size());
+                    }
+                    Tile &tile = m_tiles[m_index[kind][n] - 1];
+                    uint8_t &seen = tile.seen[y % size][x % size];
+                    if (seen || tile.lines) {
+                        continue;
+                    }
+                    if (!is(drawn, x, static_cast<int>(line))) {
+                        // (a hole: the pen of a dot beside it, of the one with least drawn round it, which is the band's own)
+                        static constexpr int kBeside[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+                        int least = 5;
+                        for (const auto &to : kBeside) {
+                            const int bx = x + to[0], by = static_cast<int>(line) + to[1];
+                            if (!is(drawn, bx, by) || by < 1 || by > height) {
+                                continue;
+                            }
+                            int round = 0;
+                            for (const auto &on : kBeside) {
+                                round += is(drawn, bx + on[0], by + on[1]) ? 1 : 0;
+                            }
+                            if (round < least) {
+                                least = round;
+                                const size_t m = static_cast<size_t>(first + (by - 1) / size * across + bx / size);
+                                const uint8_t *data = graphics + m * static_cast<size_t>(bytes) + ((by - 1) % size) * (size / 2) + (bx % size >> 3) * 4;
+                                const int s = 7 - (bx & 7);
+                                tile.pens[y % size][x % size] = static_cast<uint8_t>(((data[0] >> s) & 1) | (((data[1] >> s) & 1) << 1) |
+                                                                                      (((data[2] >> s) & 1) << 2) | (((data[3] >> s) & 1) << 3));
+                            }
+                        }
+                        if (least == 5) {
+                            continue;
+                        }
+                    }
+                    seen = kHalf;
+                }
+            }
+        }
+    }
+
+    // The bricks that Marvel Super Heroes covers the winner's picture with, and takes away one by one: four tiles by three,
+    // drawn once whole for the wall and then in thirteen steps, a mesh thinner than the one before it or holes that grow.
+    // No step has the whole brick, but all of them together do, and where two have the same pixel it is of the same pen: each
+    // is drawn as the whole brick, all of it as much seen as the step has pixels
+    void Bricks(const uint8_t *graphics) {
+        constexpr uint32_t kSteps[] = {0x1F157, 0x1F15B, 0x1F160, 0x1F184, 0x1F188, 0x1F18C, 0x1F190,
+                                       0x1F1B4, 0x1F1B8, 0x1F1BC, 0x1F1C0, 0x1F1E4, 0x1F1E8};
+        constexpr int kAcross = 4, kDown = 3, kSize = 16;
+        if (m_index[k16].size() <= kSteps[std::size(kSteps) - 1] + (kDown - 1) * 16 + kAcross) {
+            return;
+        }
+        Tile whole[kDown][kAcross];
+        int drawn[std::size(kSteps)] = {};
+        memset(whole, 0, sizeof(whole));
+        for (auto &row : whole) {
+            for (Tile &tile : row) {
+                memset(tile.pens, kClear, sizeof(tile.pens));
+            }
+        }
+        for (size_t step = 0; step < std::size(kSteps); step++) {
+            for (int part = 0; part < kDown * kAcross; part++) {
+                Tile own;
+                const size_t n = kSteps[step] + static_cast<uint32_t>(part / kAcross * 16 + part % kAcross);
+                Pens(graphics + n * 128, kSize, kSize / 2, own);
+                for (int y = 0; y < kSize; y++) {
+                    for (int x = 0; x < kSize; x++) {
+                        if (own.pens[y][x] == kClear) {
+                            continue;
+                        }
+                        uint8_t &pen = whole[part / kAcross][part % kAcross].pens[y][x];
+                        if (pen != kClear && pen != own.pens[y][x]) {
+                            return; // (not these bricks)
+                        }
+                        pen = own.pens[y][x];
+                        drawn[step]++;
+                    }
+                }
+            }
+        }
+        constexpr int kPixels = kAcross * kDown * kSize * kSize;
+        for (size_t step = 0; step < std::size(kSteps); step++) {
+            const int much = std::clamp((drawn[step] * kWhole + kPixels / 2) / kPixels, 1, kWhole - 1);
+            for (int part = 0; part < kDown * kAcross; part++) {
+                Tile made = whole[part / kAcross][part % kAcross];
+                for (int y = 0; y < kSize; y++) {
+                    for (int x = 0; x < kSize; x++) {
+                        made.seen[y][x] = made.pens[y][x] == kClear ? 0 : static_cast<uint8_t>(much);
+                    }
+                }
+                m_tiles.push_back(made);
+                m_index[k16][kSteps[step] + static_cast<uint32_t>(part / kAcross * 16 + part % kAcross)] = static_cast<uint32_t>(m_tiles.size());
+            }
+        }
+    }
+
+    // Marvel Super Heroes' FIGHT comes from afar followed by two trails of itself. The letters are of pen 8 and the trails of
+    // pens 9 and A, so each can be told from the rest: the nearer trail is a chessboard, the farther one a chessboard first
+    // and then a pixel of every four. Each is made one even line, and the dots that fell on the letters are the letters'.
+    // The outlines after the letters, of pen 9 as well, are whole from tile `kOutlines` on
+    void FightTrail(const uint8_t *graphics) {
+        constexpr size_t kFirst = 0x1EC50, kLast = 0x1EF3F, kOutlines = 0x1EEF0;
+        constexpr int kSize = 16;
+        for (size_t n = kFirst; n <= kLast; n++) {
+            Tile made;
+            memset(&made, 0, sizeof(made));
+            Pens(graphics + n * 128, kSize, kSize / 2, made);
+            uint8_t pens[kSize][kSize];
+            for (int y = 0; y < kSize; y++) {
+                for (int x = 0; x < kSize; x++) {
+                    const uint8_t *data = graphics + n * 128 + y * 8 + (x >> 3) * 4;
+                    const int s = 7 - (x & 7);
+                    pens[y][x] = static_cast<uint8_t>(((data[0] >> s) & 1) | (((data[1] >> s) & 1) << 1) | (((data[2] >> s) & 1) << 2) | (((data[3] >> s) & 1) << 3));
+                }
+            }
+            const auto in = [](int x, int y) { return x >= 0 && x < kSize && y >= 0 && y < kSize; };
+            const auto is = [&](int x, int y, int pen) { return in(x, y) && pens[y][x] == pen; };
+            // (whole on both sides of it, or on one with the tile's edge on the other)
+            const auto amid = [&](int x, int y, int pen) {
+                const auto both = [&](int dx, int dy) {
+                    // (over the dots beside this one, two at most: 1 the pen, 2 the edge)
+                    const auto reach = [&](int sx, int sy) {
+                        for (int k = 1; k <= 3; k++) {
+                            const int nx = x + k * sx, ny = y + k * sy;
+                            if (!in(nx, ny)) {
+                                return 2;
+                            }
+                            if (pens[ny][nx] == pen) {
+                                return 1;
+                            }
+                            if (pens[ny][nx] != 9 && pens[ny][nx] != 0xA) {
+                                return 0;
+                            }
+                        }
+                        return 0;
+                    };
+                    const int a = reach(dx, dy), b = reach(-dx, -dy);
+                    return a && b && (a == 1 || b == 1);
+                };
+                return both(1, 0) || both(0, 1);
+            };
+            const auto beside9 = [&](int x, int y) {
+                const auto any = [&](int nx, int ny) { return is(nx, ny, 9) || is(nx, ny, 0xA); };
+                return any(x - 1, y) || any(x + 1, y) || any(x, y - 1) || any(x, y + 1);
+            };
+            bool whole[kSize][kSize] = {}, trail[2][kSize][kSize] = {};
+            bool some = false;
+            for (int y = 0; y < kSize; y++) {
+                for (int x = 0; x < kSize; x++) {
+                    if (pens[y][x] != 9 && pens[y][x] != 0xA) {
+                        whole[y][x] = pens[y][x] != 0xF;
+                        continue;
+                    }
+                    some = true;
+                    if (amid(x, y, 8)) {
+                        made.seen[y][x] = kWhole;
+                        made.pens[y][x] = 8;
+                        whole[y][x] = true;
+                    } else if (n >= kOutlines && (pens[y][x] == 9 ? beside9(x, y) : amid(x, y, 9))) {
+                        made.seen[y][x] = kWhole;
+                        made.pens[y][x] = 9;
+                        whole[y][x] = true;
+                    }
+                }
+            }
+            if (!some) {
+                m_index[k16][n] = 0;
+                continue;
+            }
+            uint8_t much[2] = {kHalf, kHalf / 2};
+            for (int which = 0; which < 2; which++) {
+                const int pen = 9 + which;
+                auto &line = trail[which];
+                const auto dot = [&](int x, int y) {
+                    // (one of the farther trail's can lie on one of the nearer's)
+                    return is(x, y, pen) || (which == 0 && is(x, y, 0xA) && is(x - 1, y - 1, 9) + is(x + 1, y - 1, 9) + is(x - 1, y + 1, 9) + is(x + 1, y + 1, 9) >= 2);
+                };
+                int beside = 0, apart = 0;
+                for (int y = 0; y + 1 < kSize && which == 1; y++) {
+                    for (int x = 0; x < kSize; x++) {
+                        if (dot(x, y)) {
+                            beside += dot(x - 1, y + 1) + dot(x + 1, y + 1);
+                            apart += dot(x - 2, y + 1) + dot(x + 2, y + 1) + dot(x, y + 2);
+                        }
+                    }
+                }
+                const bool chess = which == 0 || beside > apart;
+                const auto fill = [&](int x0, int y0, int x1, int y1) {
+                    for (int y = std::max(0, std::min(y0, y1)); y <= std::min(kSize - 1, std::max(y0, y1)); y++) {
+                        for (int x = std::max(0, std::min(x0, x1)); x <= std::min(kSize - 1, std::max(x0, x1)); x++) {
+                            line[y][x] = true;
+                        }
+                    }
+                };
+                for (int y = 0; y < kSize; y++) {
+                    for (int x = 0; x < kSize; x++) {
+                        if (dot(x, y)) {
+                            line[y][x] = true;
+                            if (chess) {
+                                // (a slanting line's, where the next dot is two and one, or three and one, away)
+                                for (const int side : {-1, 1}) {
+                                    if (dot(x + 3 * side, y + 1) && !dot(x + side, y + 1) && !dot(x + 2 * side, y) && !dot(x + 2 * side, y + 2)) {
+                                        fill(x, y, x + side, y);
+                                        fill(x + 2 * side, y + 1, x + 3 * side, y + 1);
+                                    }
+                                    if (dot(x + side, y + 3) && !dot(x + side, y + 1) && !dot(x, y + 2) && !dot(x + 2 * side, y + 2)) {
+                                        fill(x, y, x, y + 1);
+                                        fill(x + side, y + 2, x + side, y + 3);
+                                    }
+                                }
+                                continue;
+                            }
+                            for (const int side : {-1, 1}) {
+                                if (dot(x + 2 * side, y + 1)) {
+                                    fill(x, y, x + 2 * side, y + 1);
+                                }
+                                // (a level line's end, to the tile's edge)
+                                for (const int up : {-1, 1}) {
+                                    if (dot(x - 2 * side, y + up) && !in(x + 4 * side, y) && !dot(x + 2 * side, y - 1) && !dot(x + 2 * side, y + 1)) {
+                                        fill(x, y, x + 3 * side, y + up);
+                                    }
+                                }
+                            }
+                            if (dot(x, y + 2)) {
+                                fill(x, y, x, y + 2);
+                            }
+                            if (dot(x + 2, y)) {
+                                fill(x, y, x + 2, y);
+                            }
+                            if (dot(x + 4, y)) {
+                                fill(x, y, x + 4, y);
+                            }
+                            // (an upright line's)
+                            if (y == 1 && dot(x, 3) && !dot(x - 2, 0) && !dot(x + 2, 0) && !dot(x - 4, 1) && !dot(x + 4, 1)) {
+                                line[0][x] = true;
+                            }
+                            if (y == kSize - 2 && dot(x, kSize - 4) && !dot(x - 2, kSize - 1) && !dot(x + 2, kSize - 1) && !dot(x - 4, y) && !dot(x + 4, y)) {
+                                line[kSize - 1][x] = true;
+                            }
+                        } else if (chess) {
+                            const bool a = dot(x - 1, y), b = dot(x + 1, y), c = dot(x, y - 1), d = dot(x, y + 1);
+                            const auto ends = [&](int dx, int dy) {
+                                // (at the edge, and the line comes to it and does not go along it)
+                                return !in(x - dx, y - dy) && dot(x + dx, y + dy) && !dot(x + dx + 2 * dy, y + dy + 2 * dx) && !dot(x + dx - 2 * dy, y + dy - 2 * dx);
+                            };
+                            line[y][x] |= a + b + c + d >= 2 || ends(1, 0) || ends(-1, 0) || ends(0, 1) || ends(0, -1);
+                        }
+                    }
+                }
+                much[which] = chess ? kHalf : kHalf / 2;
+            }
+            for (int y = 0; y < kSize; y++) {
+                for (int x = 0; x < kSize; x++) {
+                    if (whole[y][x]) {
+                        continue;
+                    }
+                    const int which = trail[0][y][x] ? 0 : 1;
+                    if (trail[which][y][x]) {
+                        made.seen[y][x] = much[which];
+                        made.pens[y][x] = static_cast<uint8_t>(9 + which);
+                    }
+                }
+            }
+            if (!m_index[k16][n]) {
+                m_tiles.push_back(made);
+                m_index[k16][n] = static_cast<uint32_t>(m_tiles.size());
+            } else {
+                m_tiles[m_index[k16][n] - 1] = made;
+            }
+        }
+    }
+
+    // The thinnest strokes (the trail of Marvel Super Heroes' FIGHT): dots one by one, a pixel between each and the next, a
+    // line of them or two. Where six or more follow each other so, straight on or a pixel aside, what is between them is the
+    // stroke's too, evenly. A slanting line's pixels are no such dots.
+    void Strokes(const uint8_t *graphics, int kind) {
+        constexpr int kWide = 256;
+        constexpr size_t kLeast = 6;
+        const int size = 8 << kind, bytes = size * size / 2, across = kWide / size;
+        const int first = kind == k32 ? 0x800000 / bytes : 0;
+        const int count = std::min(static_cast<int>(m_index[kind].size()), kind == k32 ? 0x1000000 / bytes : 1 << 30) / across * across;
+        const int height = (count - first) / across * size;
+        if (height <= 0) {
+            return;
+        }
+        const auto tileOf = [&](int x, int y) { return static_cast<size_t>(first + y / size * across + x / size); };
+        const auto penOf = [&](int x, int y) {
+            const uint8_t *data = graphics + tileOf(x, y) * static_cast<size_t>(bytes) + (y % size) * (size / 2) + (x % size >> 3) * 4;
+            const int s = 7 - (x & 7);
+            return static_cast<uint8_t>(((data[0] >> s) & 1) | (((data[1] >> s) & 1) << 1) | (((data[2] >> s) & 1) << 2) | (((data[3] >> s) & 1) << 3));
+        };
+        // (which are drawn, a bit each)
+        std::vector<uint8_t> drawn(static_cast<size_t>(height) * kWide / 8), dots(drawn.size());
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < kWide; x += 8) {
+                const uint8_t *data = graphics + tileOf(x, y) * static_cast<size_t>(bytes) + (y % size) * (size / 2) + (x % size >> 3) * 4;
+                drawn[static_cast<size_t>(y) * (kWide / 8) + static_cast<size_t>(x) / 8] = static_cast<uint8_t>(~(data[0] & data[1] & data[2] & data[3]));
+            }
+        }
+        const auto put = [&](int x, int y, uint8_t much, uint8_t pen) {
+            const size_t n = tileOf(x, y);
+            if (!m_index[kind][n]) {
+                Tile made;
+                memset(&made, 0, sizeof(made));
+                Pens(graphics + n * static_cast<size_t>(bytes), size, size / 2, made);
+                m_tiles.push_back(made);
+                m_index[kind][n] = static_cast<uint32_t>(m_tiles.size());
+            }
+            Tile &tile = m_tiles[m_index[kind][n] - 1];
+            if (!tile.lines && !tile.seen[y % size][x % size]) {
+                tile.seen[y % size][x % size] = much;
+                tile.pens[y % size][x % size] = pen;
+            }
+        };
+        const auto is = [&](const std::vector<uint8_t> &of, int x, int y) {
+            return x >= 0 && x < kWide && y >= 0 && y < height && ((of[static_cast<size_t>(y) * (kWide / 8) + static_cast<size_t>(x) / 8] >> (7 - (x & 7))) & 1);
+        };
+        for (int y = 0; y < height; y++) {
+            for (int part = 0; part < kWide / 8; part++) {
+                const uint8_t solid = drawn[static_cast<size_t>(y) * (kWide / 8) + static_cast<size_t>(part)];
+                // (alone from left to right and up and down)
+                const unsigned left = (solid >> 1) | (is(drawn, part * 8 - 1, y) ? 0x80u : 0u), right = (solid << 1) | (is(drawn, part * 8 + 8, y) ? 1u : 0u);
+                const unsigned above = y ? drawn[static_cast<size_t>(y - 1) * (kWide / 8) + static_cast<size_t>(part)] : 0;
+                const unsigned below = y + 1 < height ? drawn[static_cast<size_t>(y + 1) * (kWide / 8) + static_cast<size_t>(part)] : 0;
+                const size_t tile = tileOf(part * 8, y);
+                for (unsigned alone = solid & ~left & ~right & ~above & ~below & 0xFFu; alone; alone &= alone - 1) {
+                    const int bit = std::countr_zero(alone), x = part * 8 + 7 - bit;
+                    const auto on = [&](int dx, int dy) { return is(drawn, x + dx, y + dy); };
+                    if ((on(-1, -1) && on(1, 1)) || (on(1, -1) && on(-1, 1))) {
+                        continue;
+                    }
+                    const uint32_t index = m_index[kind][tile];
+                    if (!index || (!m_tiles[index - 1].lines && !m_tiles[index - 1].seen[y % size][x % size])) {
+                        dots[static_cast<size_t>(y) * (kWide / 8) + static_cast<size_t>(part)] |= static_cast<uint8_t>(1u << bit);
+                    }
+                }
+            }
+        }
+        std::vector<uint8_t> kept(dots.size());
+        static constexpr int kNext[12][2] = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}, {2, 1}, {2, -1}, {-2, 1}, {-2, -1}, {1, 2}, {1, -2}, {-1, 2}, {-1, -2}};
+        std::vector<std::pair<int, int>> part;
+        for (size_t at8 = 0; at8 < dots.size(); at8++) {
+            while (dots[at8]) {
+                const int bit = std::countr_zero(static_cast<unsigned>(dots[at8]));
+                part.assign(1, {static_cast<int>(at8 % (kWide / 8)) * 8 + 7 - bit, static_cast<int>(at8 / (kWide / 8))});
+                dots[at8] &= static_cast<uint8_t>(dots[at8] - 1);
+                for (size_t at = 0; at < part.size(); at++) {
+                    const auto here = part[at];
+                    for (const auto &next : kNext) {
+                        const int x = here.first + next[0], y = here.second + next[1];
+                        if (is(dots, x, y)) {
+                            dots[static_cast<size_t>(y) * (kWide / 8) + static_cast<size_t>(x) / 8] &= static_cast<uint8_t>(~(0x80u >> (x & 7)));
+                            part.push_back({x, y});
+                        }
+                    }
+                }
+                if (part.size() < kLeast) {
+                    continue;
+                }
+                for (const auto &[x, y] : part) {
+                    kept[static_cast<size_t>(y) * (kWide / 8) + static_cast<size_t>(x) / 8] |= static_cast<uint8_t>(0x80u >> (x & 7));
+                }
+            }
+        }
+        // (a dot counts four where it is, two beside it and one across; a line of dots comes to four all along it)
+        for (int y = 0; y < height; y++) {
+            for (int part8 = 0; part8 < kWide / 8; part8++) {
+                const auto near8 = [&](int row) {
+                    return row >= 0 && row < height && (kept[static_cast<size_t>(row) * (kWide / 8) + static_cast<size_t>(part8)] ||
+                        is(kept, part8 * 8 - 1, row) || is(kept, part8 * 8 + 8, row));
+                };
+                if (!near8(y - 1) && !near8(y) && !near8(y + 1)) {
+                    continue;
+                }
+                for (int x = part8 * 8; x < part8 * 8 + 8; x++) {
+                    const bool dot = is(kept, x, y);
+                    if (!dot && is(drawn, x, y)) {
+                        continue;
+                    }
+                    int sum = 0;
+                    uint8_t pen = dot ? penOf(x, y) : uint8_t{0xF};
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if (is(kept, x + dx, y + dy)) {
+                                sum += (2 - std::abs(dx)) * (2 - std::abs(dy));
+                                pen = pen == 0xF ? penOf(x + dx, y + dy) : pen;
+                            }
+                        }
+                    }
+                    if (sum >= 3) {
+                        put(x, y, static_cast<uint8_t>(std::min<int>(kHalf, sum * 2)), pen);
+                    }
+                }
+            }
+        }
+    }
+
+    // A chessboard is found four pixels by four at a time, and so its holes go on past a slanting edge of it: those with
+    // fewer than two of its dots beside them are nothing's
+    void Trim(const uint8_t *graphics) {
+        const int count = static_cast<int>(m_index[k16].size());
+        for (int n = 0; n < count; n++) {
+            const uint32_t index = m_index[k16][static_cast<size_t>(n)];
+            if (!index || m_tiles[index - 1].lines) {
+                continue;
+            }
+            Tile &tile = m_tiles[index - 1], plain;
+            Pens(graphics + static_cast<size_t>(n) * 128, 16, 8, plain);
+            for (int y = 0; y < 16; y++) {
+                for (int x = 0; x < 16; x++) {
+                    if (tile.seen[y][x] != kHalf || plain.pens[y][x] != kClear) {
+                        continue;
+                    }
+                    int dots = 0, sides = 0;
+                    static constexpr int kBeside[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+                    for (const auto &to : kBeside) {
+                        const int bx = x + to[0], by = y + to[1];
+                        const bool in = bx >= 0 && by >= 0 && bx < 16 && by < 16;
+                        sides += in ? 1 : 0;
+                        dots += in && plain.pens[by][bx] != kClear ? 1 : 0;
+                    }
+                    // (at the tile's border what is beyond is another tile's, whichever the game puts there)
+                    if (dots < (sides < 4 ? 1 : 2)) {
+                        tile.seen[y][x] = 0;
+                        tile.pens[y][x] = kClear;
+                    }
+                }
+            }
+        }
+    }
+
+    // The row or the column of a chessboard that touches something solid (the frame round a box of words, or a bar): its dots
+    // are joined to that on one side, and its holes shut in on all four. They are the mesh's when the row beyond is
+    void Close(const uint8_t *graphics, int kind) {
+        const int size = 8 << kind;
+        for (size_t n = 0; n < m_index[kind].size(); n++) {
+            const uint32_t index = m_index[kind][n];
+            if (!index || m_tiles[index - 1].lines) {
+                continue;
+            }
+            Tile &tile = m_tiles[index - 1], plain;
+            const Tile was = tile;
+            Pens(graphics + (kind == k8 ? n / 2 * 64 + (n & 1) * 4 : n * static_cast<size_t>(size * size / 2)), size, kind == k8 ? 8 : size / 2, plain);
+            const auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < size && y < size; };
+            const auto drawn = [&](int x, int y) { return plain.pens[y][x] != kClear; };
+            const auto meshed = [&](int x, int y) { return in(x, y) && was.seen[y][x] == kHalf; };
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) {
+                    if (was.seen[y][x]) {
+                        continue;
+                    }
+                    static constexpr int kTo[4][2] = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}}; // (where the mesh is from here)
+                    for (const auto &to : kTo) {
+                        // (straight on, and both sides of that: all the mesh's, but for what is beyond the tile)
+                        const int fx = x + to[0], fy = y + to[1], ax = to[1], ay = to[0];
+                        if (!meshed(fx, fy) || (in(fx + ax, fy + ay) && !meshed(fx + ax, fy + ay)) || (in(fx - ax, fy - ay) && !meshed(fx - ax, fy - ay))) {
+                            continue;
+                        }
+                        const bool dot = drawn(x, y);
+                        const auto other = [&](int bx, int by) { return !in(bx, by) || drawn(bx, by) != dot; };
+                        if (!other(fx, fy) || !other(x + ax, y + ay) || !other(x - ax, y - ay) || (!in(x + ax, y + ay) && !in(x - ax, y - ay))) {
+                            continue; // (not the chessboard going on)
+                        }
+                        if (!dot) {
+                            if (in(x - to[0], y - to[1]) && !drawn(x - to[0], y - to[1])) {
+                                continue; // (open behind: the mesh's edge, not something solid)
+                            }
+                            // (the colour of the dot at its side, as the row's)
+                            tile.pens[y][x] = in(x - ax, y - ay) ? plain.pens[y - ay][x - ax] : plain.pens[y + ay][x + ax];
+                        }
+                        tile.seen[y][x] = kHalf;
+                        break;
+                    }
+                }
             }
         }
     }

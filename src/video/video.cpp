@@ -279,7 +279,7 @@ void Video::DrawObjects(int rasterLine, uint16_t *pens, uint8_t *priority, const
         }
         const int across = ((attr >> 8) & 0x0F) + 1, down = ((attr >> 12) & 0x0F) + 1;
         const bool flipX = attr & 0x20, flipY = attr & 0x40;
-        const uint16_t colour = static_cast<uint16_t>((attr & 0x1F) * 16);
+        const uint16_t colour = static_cast<uint16_t>((objectColours ? objectColours(code, attr) : attr & 0x1Fu) * 16);
         const uint32_t mask = masks[level] | 0x80000000u;
         const bool half = through && seeThrough && seeThrough(code, attr);
         // (what its pixels are marked as, where it is the front object: the panel's, or in front of the fighters)

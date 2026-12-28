@@ -4,13 +4,17 @@
 // by running it: the show with a coin put in, the character choice with its sounds traced, the two speeds compared.
 #include "start_button.h"
 #include "console.h"
+#include "colours.h"
 #include "alternative.h"
 #include "battle.h"
 #include "msh.h"
 
 #include "machine.h"
 
+#include <algorithm>
 #include <cstring>
+#include <iterator>
+#include <vector>
 
 namespace cps2recomp {
 
@@ -54,12 +58,13 @@ namespace {
         return font == 2 ? kLarge + static_cast<uint32_t>(n / 8 * 32 + n % 8 * 2) : kSlanted + static_cast<uint32_t>(n);
     }
     // Their pens: the small ones' ramp is 0-5 and 7, their shadow 6; the others' goes from C, above, by B, A, 9 and 8 to 0,
-    // below, with E the shadow and D between the two
+    // below, with E the shadow and D between the two. In the game's own large words the light is below: orange above, then
+    // yellow, then white (FIGHT, K.O., a fighter's name and WINS)
     int Pen(int font, int pen) {
         if (font == 0) {
             return pen == 6 ? 6 : std::min(pen, 5);
         }
-        return pen == 14 ? 6 : pen == 13 ? 7 : pen >= 8 ? 12 - pen : 5;
+        return pen == 14 ? 6 : pen == 13 ? 7 : pen >= 8 ? pen - 7 : 0;
     }
     // (the colours of the fighters' panel)
     constexpr uint32_t kGold[10] = {0xFFFFEE, 0xFFF0A0, 0xFFDD55, 0xFFBB22, 0xFF9911, 0xFF7700, 0x331177, 0x886688, 0x886688, 0x886688};
@@ -148,13 +153,58 @@ namespace {
         }
     }
 
+    // The colour editor on the city street: of the shadows on the glass, only the shown fighter's, turned and moved as the
+    // editor shows him (model.cpp); not the other's, who is not shown. A shadow is told by the fighter's own object of the
+    // same tile turned the same way, of this frame or one just before (the two fighters face each other)
+    int g_glassAt = -1; // where he stands across, in the objects' own columns (-1: not there)
+    void GlassShadows(uint16_t *list, int last) {
+        static std::vector<uint32_t> his[3];
+        static int now = 0;
+        const auto what = [&](int n) {
+            return static_cast<uint32_t>(list[n + 2]) << 16 | (static_cast<uint32_t>(list[n + 1] & 0x6000) >> 8) | ((list[n + 3] & 0x60) >> 5);
+        };
+        now = (now + 1) % 3;
+        his[now].clear();
+        for (int n = 0; n <= last; n += 4) {
+            const unsigned set = list[n + 3] & 0x1F;
+            if (set >= kPlayer1Set && set < kPlayer1Set + kPalettesInSet) {
+                his[now].push_back(what(n));
+            }
+        }
+        const int shift = colours::EditorShift();
+        for (int n = 0; n <= last; n += 4) {
+            if ((list[n + 3] & 0x1F) != kGlassSet) {
+                continue;
+            }
+            const uint32_t piece = what(n);
+            if (std::none_of(std::begin(his), std::end(his), [&](const auto &h) { return std::find(h.begin(), h.end(), piece) != h.end(); })) {
+                list[n + 1] = static_cast<uint16_t>((list[n + 1] & 0xFC00) | 0x180); // (under the picture)
+                continue;
+            }
+            int x = list[n] & 0x3FF;
+            x = x >= 0x300 ? x - 0x400 : x;
+            const int wide = (((list[n + 3] >> 8) & 0x0F) + 1) * 16;
+            x = shift < 0 ? 2 * g_glassAt - (x + wide) - shift : x - shift;
+            if (shift < 0) {
+                list[n + 3] ^= 0x20;
+            }
+            list[n] = static_cast<uint16_t>((list[n] & 0xFC00) | (x & 0x3FF));
+        }
+    }
+
     ConsoleGame g_console;
 } // namespace
 
 void ConsoleBeforeFrame(Machine &machine) {
     const bool on = FeatureOn("console_menu") && !OnlinePlay();
     Words(on);
-    machine.video.objectsTaken = on ? PanelWords : nullptr;
+    g_glassAt = colours::EditorShift() && Ram8(kStage) == 0 ? static_cast<int16_t>(Ram16(Player(0) + kX) - Ram16(CameraRecord() + kCameraX)) : -1;
+    machine.video.objectsTaken = on ? +[](uint16_t *list, int &last) {
+        PanelWords(list, last);
+        if (g_glassAt >= 0) {
+            GlassShadows(list, last);
+        }
+    } : nullptr;
     // (that title waits twenty seconds and goes: here for as long as it takes, the menu being over it. A word counted down
     // while the byte before it says so)
     constexpr uint32_t kTitleWaits = 0xFF2718, kTitleFrames = 0xFF271A;

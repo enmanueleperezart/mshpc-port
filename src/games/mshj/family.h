@@ -20,6 +20,8 @@ inline constexpr Place kPlaceList[] = {
     {0x00135E, 0x001366}, // an instruction, 3 on alike
     {0x001C06, 0x001C0E}, // an instruction, 24 on alike
     {0x001C70, 0x001C78}, // an instruction, 7 on alike
+    {0x003706, 0x00370E}, // a place the code names so, by hand
+    {0x00375C, 0x003764}, // a place the code names so, by hand
     {0x008C4E, 0x008C56}, // an instruction, 5 on alike
     {0x008F1C, 0x008F24}, // an instruction, 10 on alike
     {0x009CE8, 0x009CF0}, // an instruction, 3 on alike
@@ -28,6 +30,8 @@ inline constexpr Place kPlaceList[] = {
     {0x011F7A, 0x011F82}, // an instruction, 8 on alike
     {0x01251E, 0x012526}, // an instruction, 7 on alike
     {0x01A752, 0x01A75A}, // a place the code names so (35/35)
+    {0x05DD0A, 0x05DD12}, // an instruction, by hand
+    {0x0685D6, 0x0685DE}, // an instruction, by hand
     {0x07E620, 0x07E628}, // an instruction, 24 on alike
     {0x07E650, 0x07E658}, // an instruction, 12 on alike
     {0x082440, 0x082448}, // an instruction, 3 on alike
