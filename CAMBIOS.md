@@ -60,3 +60,8 @@ La versión es `2.7.0-mshpc.1` para que el juego en línea de cps2recomp nunca l
 **25 de diciembre de 2026, noche** — GitHub publica las versiones en Releases (`.github/workflows/compilar.yml`, `.github/release.md`).
 
 **26 de diciembre de 2026** — compila otra vez en Windows: dos nombres de `video/see_through.h` son palabras reservadas de sus cabeceras.
+
+**27 de diciembre de 2026**
+
+- **Hulk** — las luces de su segundo traje, el gris, son las del mismo traje en Marvel vs. Capcom 2: un poco más de contraste.
+  Cambian seis colores (`games/msh/src/colours.cpp`).

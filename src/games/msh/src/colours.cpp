@@ -25,8 +25,35 @@ namespace {
     uint32_t SetAddress(int number, int set) {
         return Base(number) + static_cast<uint32_t>(set) * (Ex() ? kExColourSetSize : kColourSetSize);
     }
+    // Hulk's second suit, the grey one: its lightest shades are the ones the same suit has in Marvel vs. Capcom
+    // and Marvel vs. Capcom 2 (four of the skin's, two of the trousers'), whose other nine colours are this game's: a
+    // little more contrast. Changed before the colours are kept as the game's own, so the colour editor's too are these;
+    // the players' files go over them as ever
+    void BrighterHulk() {
+        struct Shade {
+            uint32_t colour;
+            uint16_t was, is;
+        };
+        static constexpr Shade kShades[] = {{1, 0x0ECD, 0x0FDE}, {2, 0x0CAB, 0x0DBC}, {3, 0x0A89, 0x0B9A},
+                                            {4, 0x0867, 0x0978}, {7, 0x004B, 0x004E}, {8, 0x0039, 0x003A}};
+        constexpr int kHulkNumber = 2;
+        const uint32_t first = SetAddress(kHulkNumber, 1) - 2; // (colours counted from 1)
+        for (const Shade &s : kShades) {
+            const uint8_t *p = Program(first + s.colour * 2);
+            if ((((p[0] << 8) | p[1]) & 0x0FFF) != s.was) {
+                return;
+            }
+        }
+        for (const Shade &s : kShades) {
+            uint8_t *p = Program(first + s.colour * 2);
+            p[0] = static_cast<uint8_t>((p[0] & 0xF0) | (s.is >> 8));
+            p[1] = static_cast<uint8_t>(s.is);
+        }
+    }
+
     // (every character's sets, one after another: from Spider-Man's to the end of Thanos's, or of Anita's in EX)
     std::vector<colours::Range> Ranges() {
+        BrighterHulk(); // (EX has the same suit, the light kick's, in its own table)
         if (Ex()) {
             return {{Base(0), Base(Characters() - 1) + kExColourSetsEach * kExColourSetSize}};
         }
